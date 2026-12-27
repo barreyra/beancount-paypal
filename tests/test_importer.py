@@ -1,0 +1,518 @@
+import csv
+import datetime
+import tempfile
+import unittest
+from pathlib import Path
+
+from beancount.core import data
+from beancount.core.number import D
+
+from beancount_paypal import PaypalImporter, lang
+
+EN_HEADERS = [
+    "Date",
+    "Time",
+    "TimeZone",
+    "Name",
+    "Type",
+    "Status",
+    "Currency",
+    "Gross",
+    "Fee",
+    "Net",
+    "From Email Address",
+    "To Email Address",
+    "Transaction ID",
+    "Reference Txn ID",
+    "Receipt ID",
+    "Item Title",
+    "Subject",
+    "Note",
+    "Balance",
+]
+
+DE_HEADERS = [
+    "Datum",
+    "Uhrzeit",
+    "Zeitzone",
+    "Name",
+    "Typ",
+    "Status",
+    "Währung",
+    "Brutto",
+    "Gebühr",
+    "Netto",
+    "Absender E-Mail-Adresse",
+    "Empfänger E-Mail-Adresse",
+    "Transaktionscode",
+    "Zugehöriger Transaktionscode",
+    "Empfangsnummer",
+    "Artikelbezeichnung",
+    "Betreff",
+    "Hinweis",
+    "Guthaben",
+]
+
+FR_HEADERS = [
+    "Date",
+    "Heure",
+    "Fuseau horaire",
+    "Nom",
+    "Type",
+    "État",
+    "Devise",
+    "Avant commission",
+    "Commission",
+    "Net",
+    "De l'adresse email",
+    "À l'adresse email",
+    "Numéro de transaction",
+    "Numéro de la transaction de référence",
+    "Numéro de facture",
+    "Titre de l'objet",
+    "Objet",
+    "Remarque",
+    "Solde",
+]
+
+
+def _write_csv(
+    directory, filename, headers, rows, *, encoding="utf-8-sig", defaults=None
+):
+    path = Path(directory) / filename
+    with open(path, "w", newline="", encoding=encoding) as f:
+        writer = csv.DictWriter(f, fieldnames=headers, quoting=csv.QUOTE_ALL)
+        writer.writeheader()
+        for row in rows:
+            merged = {h: "" for h in headers}
+            if defaults:
+                merged.update(defaults)
+            merged.update(row)
+            writer.writerow(merged)
+    return str(path)
+
+
+class TestPaypalImporter(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def _make_importer(self, **kwargs):
+        params = {
+            "email_address": "alice@example.com",
+            "account_name": "Assets:PayPal",
+            "checking_account": "Assets:Checking",
+            "commission_account": "Expenses:Fees:PayPal",
+        }
+        params.update(kwargs)
+        return PaypalImporter(**params)
+
+    def _write_en_csv(self, rows, filename="paypal_en.csv", headers=EN_HEADERS):
+        return _write_csv(
+            self.tmpdir.name,
+            filename,
+            headers,
+            rows,
+            defaults={
+                "Time": "12:00:00",
+                "TimeZone": "CET",
+                "Status": "Completed",
+                "Currency": "EUR",
+                "Fee": "0,00",
+            },
+        )
+
+    def test_account_filename_and_default_language(self):
+        importer = self._make_importer()
+        self.assertEqual(importer.account("any.csv"), "Assets:PayPal")
+        self.assertIsNone(importer.filename("any.csv"))
+        self.assertIsInstance(importer.language, lang.en)
+
+    def test_identify_en_csv(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-4,50",
+                    "Net": "-4,50",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN001",
+                    "Balance": "95,50",
+                },
+                {
+                    "Date": "16/03/2024",
+                    "Name": "Book Store",
+                    "Type": "Website Payment",
+                    "Gross": "-15,00",
+                    "Net": "-15,00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "books@example.com",
+                    "Transaction ID": "TXN002",
+                    "Balance": "80,50",
+                },
+            ]
+        )
+
+        self.assertTrue(self._make_importer().identify(path))
+        self.assertFalse(
+            self._make_importer(email_address="other@example.com").identify(path)
+        )
+        self.assertFalse(self._make_importer(language=lang.de()).identify(path))
+        self.assertFalse(self._make_importer(language=lang.fr()).identify(path))
+
+    def test_identify_rejects_non_paypal_csv(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "other.csv",
+            ["Date", "Description", "Amount"],
+            [
+                {"Date": "2024-03-15", "Description": "Coffee", "Amount": "-4.50"},
+                {"Date": "2024-03-16", "Description": "Lunch", "Amount": "-12.00"},
+            ],
+        )
+        self.assertFalse(self._make_importer().identify(path))
+
+    def test_extract_en_payments_narration_and_balance(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Name": "Electronics Store",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-1.234,56",
+                    "Net": "-1.234,56",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "store@example.com",
+                    "Transaction ID": "TXN001",
+                    "Item Title": "Monitor",
+                    "Balance": "500,00",
+                },
+                {
+                    "Date": "18/03/2024",
+                    "Name": "Bob",
+                    "Type": "General Payment",
+                    "Gross": "50,00",
+                    "Net": "50,00",
+                    "From Email Address": "bob@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "TXN002",
+                    "Note": "Dinner split",
+                    "Balance": "550,00",
+                },
+            ]
+        )
+
+        importer = self._make_importer()
+        entries = importer.extract(path)
+
+        self.assertEqual(len(entries), 3)
+
+        txn1, txn2, bal = entries
+        self.assertIsInstance(txn1, data.Transaction)
+        self.assertEqual(txn1.date, datetime.date(2024, 3, 15))
+        self.assertEqual(txn1.payee, "Electronics Store")
+        self.assertEqual(txn1.narration, "Monitor")
+        self.assertEqual(txn1.meta["uuid"], "TXN001")
+        self.assertEqual(txn1.meta["sender"], "alice@example.com")
+        self.assertEqual(txn1.meta["recipient"], "store@example.com")
+        self.assertEqual(len(txn1.postings), 1)
+        self.assertEqual(txn1.postings[0].account, "Assets:PayPal")
+        self.assertEqual(txn1.postings[0].units.number, D("-1234.56"))
+        self.assertEqual(txn1.postings[0].units.currency, "EUR")
+
+        self.assertIsInstance(txn2, data.Transaction)
+        self.assertEqual(txn2.date, datetime.date(2024, 3, 18))
+        self.assertEqual(txn2.payee, "Bob")
+        self.assertEqual(txn2.narration, "Dinner split")
+        self.assertEqual(txn2.postings[0].units.number, D("50.00"))
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.date, datetime.date(2024, 3, 19))
+        self.assertEqual(bal.account, "Assets:PayPal")
+        self.assertEqual(bal.amount.number, D("550.00"))
+        self.assertEqual(bal.amount.currency, "EUR")
+
+        self.assertEqual(importer.date(path), datetime.date(2024, 3, 19))
+
+    def test_extract_without_optional_columns(self):
+        required_headers = EN_HEADERS[:-4]
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "20/03/2024",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-4,50",
+                    "Net": "-4,50",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN001",
+                },
+                {
+                    "Date": "21/03/2024",
+                    "Name": "Tea Shop",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-3,00",
+                    "Net": "-3,00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "tea@example.com",
+                    "Transaction ID": "TXN002",
+                },
+            ],
+            headers=required_headers,
+        )
+
+        importer = self._make_importer()
+        self.assertTrue(importer.identify(path))
+        entries = importer.extract(path)
+
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(all(isinstance(e, data.Transaction) for e in entries))
+        self.assertIsNone(entries[0].narration)
+        self.assertEqual(importer.date(path), datetime.date(2024, 3, 21))
+
+    def test_extract_linked_currency_conversion_and_bank_deposit(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "22/03/2024",
+                    "Name": "US Merchant",
+                    "Type": "Express Checkout Payment",
+                    "Currency": "USD",
+                    "Gross": "-10,00",
+                    "Net": "-10,00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "merchant@example.com",
+                    "Transaction ID": "TXN100",
+                    "Item Title": "Widget",
+                    "Balance": "-10,00",
+                },
+                {
+                    "Date": "22/03/2024",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Currency": "EUR",
+                    "Gross": "-9,00",
+                    "Net": "-9,00",
+                    "Transaction ID": "TXN101",
+                    "Reference Txn ID": "TXN100",
+                    "Balance": "-9,00",
+                },
+                {
+                    "Date": "22/03/2024",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Currency": "USD",
+                    "Gross": "10,00",
+                    "Net": "10,00",
+                    "Transaction ID": "TXN102",
+                    "Reference Txn ID": "TXN100",
+                    "Balance": "0,00",
+                },
+                {
+                    "Date": "22/03/2024",
+                    "Name": "",
+                    "Type": "Bank Deposit to PP Account ",
+                    "Currency": "EUR",
+                    "Gross": "9,00",
+                    "Net": "9,00",
+                    "Transaction ID": "TXN103",
+                    "Reference Txn ID": "TXN100",
+                    "Balance": "0,00",
+                },
+            ]
+        )
+
+        entries = self._make_importer().extract(path)
+        self.assertEqual(len(entries), 2)
+
+        txn, bal = entries
+        self.assertIsInstance(txn, data.Transaction)
+        self.assertEqual(len(txn.postings), 5)
+
+        self.assertEqual(txn.postings[0].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[0].units.number, D("-10.00"))
+        self.assertEqual(txn.postings[0].units.currency, "USD")
+
+        self.assertEqual(txn.postings[1].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[1].units.number, D("-9.00"))
+        self.assertEqual(txn.postings[1].units.currency, "EUR")
+
+        self.assertEqual(txn.postings[2].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[2].units.number, D("10.00"))
+        self.assertEqual(txn.postings[2].units.currency, "USD")
+        self.assertEqual(txn.postings[2].price.number, D("0.9"))
+        self.assertEqual(txn.postings[2].price.currency, "EUR")
+
+        self.assertEqual(txn.postings[3].account, "Assets:Checking")
+        self.assertEqual(txn.postings[3].units.number, D("-9.00"))
+        self.assertEqual(txn.postings[3].units.currency, "EUR")
+
+        self.assertEqual(txn.postings[4].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[4].units.number, D("9.00"))
+        self.assertEqual(txn.postings[4].units.currency, "EUR")
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.amount.number, D("0.00"))
+        self.assertEqual(bal.amount.currency, "EUR")
+
+    def test_extract_custom_metadata_map(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "25/03/2024",
+                    "Name": "Shop",
+                    "Type": "Website Payment",
+                    "Gross": "-12,00",
+                    "Net": "-12,00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN200",
+                    "Receipt ID": "RCPT99",
+                    "Balance": "0,00",
+                },
+                {
+                    "Date": "26/03/2024",
+                    "Name": "Shop",
+                    "Type": "Website Payment",
+                    "Gross": "-5,00",
+                    "Net": "-5,00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN201",
+                    "Receipt ID": "RCPT100",
+                    "Balance": "-5,00",
+                },
+            ]
+        )
+
+        importer = self._make_importer(
+            metadata_map={"uuid": "Transaction ID", "receipt": "Receipt ID"}
+        )
+        entries = importer.extract(path)
+        self.assertEqual(entries[0].meta["uuid"], "TXN200")
+        self.assertEqual(entries[0].meta["receipt"], "RCPT99")
+        self.assertNotIn("sender", entries[0].meta)
+
+    def test_identify_and_extract_de(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "paypal_de.csv",
+            DE_HEADERS,
+            [
+                {
+                    "Datum": "15.03.2024",
+                    "Uhrzeit": "10:00:00",
+                    "Zeitzone": "MEZ",
+                    "Name": "Bäckerei",
+                    "Typ": "Express-Kaufzahlung",
+                    "Status": "Abgeschlossen",
+                    "Währung": "EUR",
+                    "Brutto": "-12,50",
+                    "Gebühr": "0,00",
+                    "Netto": "-12,50",
+                    "Absender E-Mail-Adresse": "alice@example.com",
+                    "Empfänger E-Mail-Adresse": "shop@example.de",
+                    "Transaktionscode": "DE001",
+                    "Artikelbezeichnung": "Brot",
+                    "Guthaben": "-12,50",
+                },
+                {
+                    "Datum": "15.03.2024",
+                    "Uhrzeit": "10:00:01",
+                    "Zeitzone": "MEZ",
+                    "Name": "",
+                    "Typ": "Bankgutschrift auf PayPal-Konto",
+                    "Status": "Abgeschlossen",
+                    "Währung": "EUR",
+                    "Brutto": "12,50",
+                    "Gebühr": "0,00",
+                    "Netto": "12,50",
+                    "Transaktionscode": "DE002",
+                    "Zugehöriger Transaktionscode": "DE001",
+                    "Guthaben": "0,00",
+                },
+            ],
+        )
+
+        importer = self._make_importer(language=lang.de())
+        self.assertTrue(importer.identify(path))
+        self.assertFalse(self._make_importer(language=lang.en()).identify(path))
+
+        entries = importer.extract(path)
+        self.assertEqual(len(entries), 2)
+        txn, bal = entries
+        self.assertEqual(txn.date, datetime.date(2024, 3, 15))
+        self.assertEqual(txn.payee, "Bäckerei")
+        self.assertEqual(txn.narration, "Brot")
+        self.assertEqual(txn.meta["uuid"], "DE001")
+        self.assertEqual(len(txn.postings), 3)
+        self.assertEqual(txn.postings[1].account, "Assets:Checking")
+        self.assertEqual(txn.postings[1].units.number, D("-12.50"))
+        self.assertEqual(bal.date, datetime.date(2024, 3, 16))
+        self.assertEqual(bal.amount.number, D("0.00"))
+
+    def test_identify_and_extract_fr(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "paypal_fr.csv",
+            FR_HEADERS,
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Heure": "14:00:00",
+                    "Fuseau horaire": "CET",
+                    "Nom": "Librairie",
+                    "Type": "Paiement Express Checkout",
+                    "État": "Terminé",
+                    "Devise": "EUR",
+                    "Avant commission": "-25,50",
+                    "Commission": "0,00",
+                    "Net": "-25,50",
+                    "De l'adresse email": "alice@example.com",
+                    "À l'adresse email": "librairie@example.fr",
+                    "Numéro de transaction": "FR001",
+                    "Titre de l'objet": "Roman",
+                    "Solde": "-25,50",
+                },
+                {
+                    "Date": "15/03/2024",
+                    "Heure": "14:00:01",
+                    "Fuseau horaire": "CET",
+                    "Nom": "",
+                    "Type": "Virement bancaire sur le compte PayPal",
+                    "État": "Terminé",
+                    "Devise": "EUR",
+                    "Avant commission": "25,50",
+                    "Commission": "0,00",
+                    "Net": "25,50",
+                    "Numéro de transaction": "FR002",
+                    "Numéro de la transaction de référence": "FR001",
+                    "Solde": "0,00",
+                },
+            ],
+        )
+
+        importer = self._make_importer(language=lang.fr())
+        self.assertTrue(importer.identify(path))
+        self.assertFalse(self._make_importer(language=lang.en()).identify(path))
+
+        entries = importer.extract(path)
+        self.assertEqual(len(entries), 2)
+        txn, bal = entries
+        self.assertEqual(txn.date, datetime.date(2024, 3, 15))
+        self.assertEqual(txn.payee, "Librairie")
+        self.assertEqual(txn.narration, "Roman")
+        self.assertEqual(txn.meta["uuid"], "FR001")
+        self.assertEqual(len(txn.postings), 3)
+        self.assertEqual(txn.postings[1].account, "Assets:Checking")
+        self.assertEqual(txn.postings[1].units.number, D("-25.50"))
+        self.assertEqual(bal.date, datetime.date(2024, 3, 16))
+        self.assertEqual(bal.amount.number, D("0.00"))
+
+
+if __name__ == "__main__":
+    unittest.main()

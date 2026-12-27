@@ -33,6 +33,12 @@ uv run ruff check .     # lint
 uv run ruff format .    # format
 ```
 
+#### Running tests
+
+```sh
+uv run python -m unittest
+```
+
 ## Usage
 
 ### Basic usage
