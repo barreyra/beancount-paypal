@@ -262,3 +262,22 @@ class PaypalImporter(Importer):
         """Return the archival filename for the given file."""
         # PayPal files don't have a standard naming pattern, so return None
         return None
+
+    def cmp(self, entry1, entry2):
+        """Compare two entries for deduplication using uuid metadata when available."""
+        if isinstance(entry1, data.Balance) and isinstance(entry2, data.Balance):
+            return (
+                entry1.date == entry2.date
+                and entry1.account == entry2.account
+                and entry1.amount == entry2.amount
+            )
+
+        if isinstance(entry1, data.Transaction) and isinstance(
+            entry2, data.Transaction
+        ):
+            id1 = entry1.meta.get("uuid") if entry1.meta else None
+            id2 = entry2.meta.get("uuid") if entry2.meta else None
+            if id1 and id2:
+                return id1 == id2
+
+        return super().cmp(entry1, entry2)

@@ -5,9 +5,10 @@ import unittest
 from pathlib import Path
 
 from beancount import loader
-from beancount.core import data
+from beancount.core import amount, data, flags
 from beancount.core.number import D
 from beancount.parser import printer
+from beangulp import extract as bg_extract
 
 from beancount_paypal import PaypalImporter, lang
 
@@ -1468,6 +1469,150 @@ class TestPaypalImporter(unittest.TestCase):
         )
         _, errors, _ = loader.load_string(ledger_text)
         self.assertEqual(errors, [])
+
+    def test_deduplicate_by_uuid_balance_and_heuristic_fallback(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "dedupe.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "08/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-5.00",
+                    "Fee": "0.00",
+                    "Net": "-5.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "coffee@example.com",
+                    "Transaction ID": "DUP1",
+                    "Balance": "95.00",
+                },
+                {
+                    "Date": "08/01/2024",
+                    "Time": "10:05:00",
+                    "TimeZone": "PDT",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-5.00",
+                    "Fee": "0.00",
+                    "Net": "-5.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "coffee@example.com",
+                    "Transaction ID": "DUP2",
+                    "Balance": "90.00",
+                },
+                {
+                    "Date": "08/02/2024",
+                    "Time": "11:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Book Store",
+                    "Type": "Website Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-20.00",
+                    "Fee": "0.00",
+                    "Net": "-20.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "books@example.com",
+                    "Transaction ID": "DUP3",
+                    "Balance": "70.00",
+                },
+            ],
+        )
+
+        importer = self._make_importer(
+            language=lang.en_us(),
+            default_expense_account="Expenses:Uncategorized",
+        )
+        entries = importer.extract(path)
+
+        # Existing ledger contains:
+        # 1. DUP1 (recategorized to Expenses:Food:Coffee) -> match by uuid
+        # 2. Manual entry without uuid matching DUP3 -> match via fallback
+        # 3. The same Balance directive -> match as duplicate
+        existing = [
+            data.Transaction(
+                meta={"filename": "ledger.beancount", "lineno": 1, "uuid": "DUP1"},
+                date=datetime.date(2024, 8, 1),
+                flag=flags.FLAG_OKAY,
+                payee="Edited Payee",
+                narration="Recategorized coffee",
+                tags=set(),
+                links=set(),
+                postings=[
+                    data.Posting(
+                        "Assets:PayPal",
+                        amount.Amount(D("-5.00"), "USD"),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                    data.Posting(
+                        "Expenses:Food:Coffee",
+                        amount.Amount(D("5.00"), "USD"),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                ],
+            ),
+            data.Transaction(
+                meta={"filename": "ledger.beancount", "lineno": 10},
+                date=datetime.date(2024, 8, 2),
+                flag=flags.FLAG_OKAY,
+                payee="Book Store",
+                narration="Manual book entry",
+                tags=set(),
+                links=set(),
+                postings=[
+                    data.Posting(
+                        "Assets:PayPal",
+                        amount.Amount(D("-20.00"), "USD"),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                    data.Posting(
+                        "Expenses:Uncategorized",
+                        amount.Amount(D("20.00"), "USD"),
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                ],
+            ),
+            data.Balance(
+                meta={"filename": "ledger.beancount", "lineno": 20},
+                date=datetime.date(2024, 8, 3),
+                account="Assets:PayPal",
+                amount=amount.Amount(D("70.00"), "USD"),
+                tolerance=None,
+                diff_amount=None,
+            ),
+        ]
+
+        importer.deduplicate(entries, existing)
+        txn1, txn2, txn3, bal = entries
+
+        # DUP1 matched by uuid despite edited payee and different expense account
+        self.assertIn(bg_extract.DUPLICATE, txn1.meta)
+        # DUP2 has same date & amount as DUP1 but distinct uuid -> NOT a duplicate
+        self.assertNotIn(bg_extract.DUPLICATE, txn2.meta)
+        # DUP3 matched existing manual entry (no uuid) via heuristic fallback
+        self.assertIn(bg_extract.DUPLICATE, txn3.meta)
+        # Identical Balance directive marked as duplicate
+        self.assertIn(bg_extract.DUPLICATE, bal.meta)
 
 
 if __name__ == "__main__":
