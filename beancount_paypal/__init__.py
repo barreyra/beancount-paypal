@@ -78,6 +78,9 @@ class PaypalImporter(Importer):
                 metadata = {k: row[v] for k, v in self.metadata_map.items()}
                 row = self.language.normalize_keys(row)
 
+                if self.language.txn_ignore(row):
+                    continue
+
                 row["date"] = self.language.parse_date(row["date"]).date()
                 row["gross"] = self.language.decimal(row["gross"])
                 row["fee"] = self.language.decimal(row["fee"])

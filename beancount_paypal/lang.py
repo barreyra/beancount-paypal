@@ -2,10 +2,24 @@ from datetime import datetime
 
 
 class base:
+    optional_fields = frozenset(
+        {"item_title", "subject", "note", "balance", "balance_impact"}
+    )
+    _memo_impacts = ("Memo", "Mémo")
+    _ignored_types = ()
+
     def identify(self, fields):
         return all(
-            elem in fields for elem in list(self.fields_map.keys())[:-4]
-        )  # last 4 keys are optional
+            csv_key in fields
+            for csv_key, norm_key in self.fields_map.items()
+            if norm_key not in self.optional_fields
+        )
+
+    def txn_ignore(self, row):
+        impact = (row.get("balance_impact") or "").strip()
+        if impact in self._memo_impacts:
+            return True
+        return (row.get("txn_type") or "").strip() in self._ignored_types
 
     def txn_from_checking(self, data):
         return data == self._from_checking
@@ -45,6 +59,7 @@ class en(base):
         "Subject": "subject",
         "Note": "note",
         "Balance": "balance",
+        "Balance Impact": "balance_impact",
     }
 
     metadata_map = {
@@ -56,6 +71,11 @@ class en(base):
     _format = "%d/%m/%Y"
     _from_checking = "Bank Deposit to PP Account "
     _currency_conversion = "General Currency Conversion"
+    _ignored_types = (
+        "General Authorization",
+        "Account Hold for Open Authorization",
+        "Reversal of General Account Hold",
+    )
 
     def decimal(self, data):
         return data.replace(".", "").replace(",", ".")
@@ -90,6 +110,7 @@ class de(base):
         "Betreff": "subject",
         "Hinweis": "note",
         "Guthaben": "balance",
+        "Auswirkung auf Guthaben": "balance_impact",
     }
 
     metadata_map = {
@@ -128,6 +149,7 @@ class fr(base):
         "Objet": "subject",
         "Remarque": "note",
         "Solde": "balance",
+        "Impact sur le solde": "balance_impact",
     }
 
     metadata_map = {

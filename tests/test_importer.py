@@ -715,6 +715,197 @@ class TestPaypalImporter(unittest.TestCase):
         self.assertEqual(bal.date, datetime.date(2024, 3, 16))
         self.assertEqual(bal.amount.number, D("90.00"))
 
+    def test_extract_skips_memo_rows_and_temporary_holds(self):
+        headers = [*EN_HEADERS, "Balance Impact"]
+        path = _write_csv(
+            self.tmpdir.name,
+            "memo_and_holds.csv",
+            headers,
+            [
+                {
+                    "Date": "04/27/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Store",
+                    "Type": "General Authorization",
+                    "Status": "Pending",
+                    "Currency": "USD",
+                    "Gross": "-100.00",
+                    "Fee": "0.00",
+                    "Net": "-100.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "store@example.com",
+                    "Transaction ID": "AUTH1",
+                    "Balance": "25.00",
+                    "Balance Impact": "Memo",
+                },
+                {
+                    "Date": "04/27/2024",
+                    "Time": "10:00:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "Account Hold for Open Authorization",
+                    "Status": "Pending",
+                    "Currency": "USD",
+                    "Gross": "-25.00",
+                    "Fee": "0.00",
+                    "Net": "-25.00",
+                    "Transaction ID": "HOLD1",
+                    "Reference Txn ID": "AUTH2",
+                    "Balance": "0.00",
+                    "Balance Impact": "Debit",
+                },
+                {
+                    "Date": "04/27/2024",
+                    "Time": "10:01:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Store",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-99.00",
+                    "Fee": "0.00",
+                    "Net": "-99.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "store@example.com",
+                    "Transaction ID": "PAY1",
+                    "Reference Txn ID": "AUTH2",
+                    "Item Title": "Headphones",
+                    "Balance": "-99.00",
+                    "Balance Impact": "Debit",
+                },
+                {
+                    "Date": "04/27/2024",
+                    "Time": "10:01:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "Reversal of General Account Hold",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "25.00",
+                    "Fee": "0.00",
+                    "Net": "25.00",
+                    "Transaction ID": "REV1",
+                    "Reference Txn ID": "HOLD1",
+                    "Balance": "-74.00",
+                    "Balance Impact": "Credit",
+                },
+                {
+                    "Date": "04/27/2024",
+                    "Time": "10:01:02",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "Bank Deposit to PP Account ",
+                    "Status": "Pending",
+                    "Currency": "USD",
+                    "Gross": "74.00",
+                    "Fee": "0.00",
+                    "Net": "74.00",
+                    "Transaction ID": "DEP1",
+                    "Reference Txn ID": "PAY1",
+                    "Balance": "0.00",
+                    "Balance Impact": "Credit",
+                },
+                {
+                    "Date": "04/28/2024",
+                    "Time": "10:02:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Store",
+                    "Type": "General Authorization",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-100.00",
+                    "Fee": "0.00",
+                    "Net": "-100.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "store@example.com",
+                    "Transaction ID": "AUTH2",
+                    "Balance": "0.00",
+                    "Balance Impact": "Memo",
+                },
+            ],
+        )
+
+        importer = self._make_importer(language=lang.en_us())
+        self.assertTrue(importer.identify(path))
+        entries = importer.extract(path)
+
+        self.assertEqual(len(entries), 2)
+        txn, bal = entries
+        self.assertIsInstance(txn, data.Transaction)
+        self.assertEqual(txn.date, datetime.date(2024, 4, 27))
+        self.assertEqual(txn.meta["uuid"], "PAY1")
+        self.assertEqual(len(txn.postings), 3)
+        self.assertEqual(txn.postings[0].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[0].units.number, D("-99.00"))
+        self.assertEqual(txn.postings[1].account, "Assets:Checking")
+        self.assertEqual(txn.postings[1].units.number, D("-74.00"))
+        self.assertEqual(txn.postings[2].account, "Assets:PayPal")
+        self.assertEqual(txn.postings[2].units.number, D("74.00"))
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.date, datetime.date(2024, 4, 28))
+        self.assertEqual(bal.amount.number, D("0.00"))
+
+    def test_extract_skips_memo_rows_in_de_and_fr(self):
+        de_path = _write_csv(
+            self.tmpdir.name,
+            "memo_de.csv",
+            [*DE_HEADERS, "Auswirkung auf Guthaben"],
+            [
+                {
+                    "Datum": "15.03.2024",
+                    "Uhrzeit": "10:00:00",
+                    "Zeitzone": "MEZ",
+                    "Name": "Shop",
+                    "Typ": "Allgemeine Autorisierung",
+                    "Status": "Ausstehend",
+                    "Währung": "EUR",
+                    "Brutto": "-20,00",
+                    "Gebühr": "0,00",
+                    "Netto": "-20,00",
+                    "Absender E-Mail-Adresse": "alice@example.com",
+                    "Empfänger E-Mail-Adresse": "shop@example.de",
+                    "Transaktionscode": "DEMEMO",
+                    "Guthaben": "0,00",
+                    "Auswirkung auf Guthaben": "Memo",
+                },
+            ],
+        )
+        self.assertEqual(
+            self._make_importer(language=lang.de()).extract(de_path),
+            [],
+        )
+
+        fr_path = _write_csv(
+            self.tmpdir.name,
+            "memo_fr.csv",
+            [*FR_HEADERS, "Impact sur le solde"],
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Heure": "10:00:00",
+                    "Fuseau horaire": "CET",
+                    "Nom": "Boutique",
+                    "Type": "Autorisation standard",
+                    "État": "En attente",
+                    "Devise": "EUR",
+                    "Avant commission": "-20,00",
+                    "Commission": "0,00",
+                    "Net": "-20,00",
+                    "De l'adresse email": "alice@example.com",
+                    "À l'adresse email": "boutique@example.fr",
+                    "Numéro de transaction": "FRMEMO",
+                    "Solde": "0,00",
+                    "Impact sur le solde": "Mémo",
+                },
+            ],
+        )
+        self.assertEqual(
+            self._make_importer(language=lang.fr()).extract(fr_path),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
