@@ -71,6 +71,7 @@ class PaypalImporter(Importer):
         last_net = None
         last_currency = None
         last_was_currency = False
+        last_balance = None
 
         with csv_open(filepath) as rows:
             for index, row in enumerate(rows):
@@ -183,16 +184,24 @@ class PaypalImporter(Importer):
 
                 last_currency = row["currency"]
 
-        if "balance" in row:
-            meta = data.new_metadata(filepath, index + 1)
+                raw_balance = (row.get("balance") or "").strip()
+                if raw_balance:
+                    last_balance = (
+                        index,
+                        row["date"],
+                        D(self.language.decimal(raw_balance)),
+                        row["currency"],
+                    )
+
+        if last_balance is not None:
+            bal_index, bal_date, bal_amount, bal_currency = last_balance
+            meta = data.new_metadata(filepath, bal_index + 1)
             entries.append(
                 data.Balance(
                     meta,
-                    row["date"] + timedelta(days=1),
+                    bal_date + timedelta(days=1),
                     self.account_name,
-                    amount.Amount(
-                        D(self.language.decimal(row["balance"])), row["currency"]
-                    ),
+                    amount.Amount(bal_amount, bal_currency),
                     None,
                     None,
                 )

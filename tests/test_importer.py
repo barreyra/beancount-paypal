@@ -662,6 +662,59 @@ class TestPaypalImporter(unittest.TestCase):
 
         self.assertEqual(importer.date(path), datetime.date(2024, 4, 6))
 
+    def test_extract_header_only_and_blank_balance(self):
+        importer = self._make_importer(language=lang.en_us())
+
+        header_only = self._write_en_csv([], filename="header_only.csv")
+        self.assertEqual(importer.extract(header_only), [])
+
+        path = _write_csv(
+            self.tmpdir.name,
+            "blank_balance.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "03/15/2024",
+                    "Time": "09:00:00",
+                    "TimeZone": "PST",
+                    "Name": "Shop A",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-10.00",
+                    "Fee": "0.00",
+                    "Net": "-10.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "a@example.com",
+                    "Transaction ID": "B001",
+                    "Balance": "90.00",
+                },
+                {
+                    "Date": "03/16/2024",
+                    "Time": "09:00:00",
+                    "TimeZone": "PST",
+                    "Name": "Shop B",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-5.00",
+                    "Fee": "0.00",
+                    "Net": "-5.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "b@example.com",
+                    "Transaction ID": "B002",
+                    "Balance": "",
+                },
+            ],
+        )
+
+        entries = importer.extract(path)
+        self.assertEqual(len(entries), 3)
+        bal = entries[-1]
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.date, datetime.date(2024, 3, 16))
+        self.assertEqual(bal.amount.number, D("90.00"))
+
 
 if __name__ == "__main__":
     unittest.main()
