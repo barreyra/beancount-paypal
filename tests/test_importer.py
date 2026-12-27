@@ -596,6 +596,72 @@ class TestPaypalImporter(unittest.TestCase):
         self.assertEqual(bal.date, datetime.date(2024, 3, 16))
         self.assertEqual(bal.amount.number, D("0.00"))
 
+    def test_identify_and_extract_en_us(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "paypal_us.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "03/15/2024",
+                    "Time": "09:30:00",
+                    "TimeZone": "PST",
+                    "Name": "US Store",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-1,234.56",
+                    "Fee": "0.00",
+                    "Net": "-1,234.56",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "store@example.com",
+                    "Transaction ID": "US001",
+                    "Item Title": "Laptop",
+                    "Balance": "500.00",
+                },
+                {
+                    "Date": "04/05/2024",
+                    "Time": "11:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Coffee Shop",
+                    "Type": "Website Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-53.00",
+                    "Fee": "0.00",
+                    "Net": "-53.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "coffee@example.com",
+                    "Transaction ID": "US002",
+                    "Balance": "447.00",
+                },
+            ],
+        )
+
+        importer = self._make_importer(language=lang.en_us())
+        self.assertTrue(importer.identify(path))
+
+        entries = importer.extract(path)
+        self.assertEqual(len(entries), 3)
+
+        txn1, txn2, bal = entries
+        self.assertEqual(txn1.date, datetime.date(2024, 3, 15))
+        self.assertEqual(txn1.payee, "US Store")
+        self.assertEqual(txn1.narration, "Laptop")
+        self.assertEqual(txn1.postings[0].units.number, D("-1234.56"))
+        self.assertEqual(txn1.postings[0].units.currency, "USD")
+
+        self.assertEqual(txn2.date, datetime.date(2024, 4, 5))
+        self.assertEqual(txn2.postings[0].units.number, D("-53.00"))
+        self.assertEqual(txn2.postings[0].units.currency, "USD")
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.date, datetime.date(2024, 4, 6))
+        self.assertEqual(bal.amount.number, D("447.00"))
+        self.assertEqual(bal.amount.currency, "USD")
+
+        self.assertEqual(importer.date(path), datetime.date(2024, 4, 6))
+
 
 if __name__ == "__main__":
     unittest.main()

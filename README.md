@@ -70,6 +70,13 @@ beangulp extract CONFIG paypal_export.csv
 
 ### Advanced usage
 
+You can choose the locale matching your PayPal CSV export via the `language` keyword argument:
+
+- `lang.en()` (default): English headers, `DD/MM/YYYY` dates, comma decimal separator (e.g. `1.234,56`)
+- `lang.en_us()`: English headers, `MM/DD/YYYY` dates, dot decimal separator (e.g. `1,234.56`)
+- `lang.de()`: German headers, `DD.MM.YYYY` dates, comma decimal separator
+- `lang.fr()`: French headers, `DD/MM/YYYY` dates, comma decimal separator
+
 If you enable additional report fields you can map them into transaction metadata using the
 `metadata_map` keyword argument:
 

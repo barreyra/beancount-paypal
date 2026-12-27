@@ -61,6 +61,13 @@ class en(base):
         return data.replace(".", "").replace(",", ".")
 
 
+class en_us(en):
+    _format = "%m/%d/%Y"
+
+    def decimal(self, data):
+        return data.replace(",", "")
+
+
 class de(base):
     fields_map = {
         "Datum": "date",
