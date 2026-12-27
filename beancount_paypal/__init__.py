@@ -68,9 +68,8 @@ class PaypalImporter(Importer):
     def extract(self, filepath, existing=None):
         entries = []
         last_txn_id = None
-        last_net = None
-        last_currency = None
-        last_was_currency = False
+        last_date = None
+        conversion_leg = None
         last_balance = None
 
         with csv_open(filepath) as rows:
@@ -86,7 +85,23 @@ class PaypalImporter(Importer):
                 row["fee"] = self.language.decimal(row["fee"])
                 row["net"] = self.language.decimal(row["net"])
 
-                if row["reference_txn_id"] != last_txn_id:
+                is_checking = self.language.txn_from_checking(row["txn_type"])
+                is_conversion = self.language.txn_currency_conversion(row["txn_type"])
+                ref_id = (row.get("reference_txn_id") or "").strip()
+
+                is_linked = (
+                    conversion_leg is not None
+                    and is_conversion
+                    and row["date"] == last_date
+                ) or (
+                    bool(ref_id)
+                    and ref_id == last_txn_id
+                    and row["date"] == last_date
+                    and (is_checking or is_conversion)
+                )
+
+                if not is_linked:
+                    conversion_leg = None
                     meta = data.new_metadata(filepath, index, metadata)
 
                     txn = data.Transaction(
@@ -102,7 +117,7 @@ class PaypalImporter(Importer):
                         postings=[],
                     )
 
-                if self.language.txn_from_checking(row["txn_type"]):
+                if is_checking:
                     txn.postings.append(
                         data.Posting(
                             self.checking_account,
@@ -125,37 +140,38 @@ class PaypalImporter(Importer):
                         )
                     )
 
-                elif self.language.txn_currency_conversion(row["txn_type"]):
-                    if last_was_currency:
+                elif is_conversion:
+                    if conversion_leg is not None:
+                        prev_net, prev_currency = conversion_leg
                         txn.postings.append(
                             data.Posting(
                                 self.account_name,
-                                amount.Amount(D(last_net), last_currency),
+                                amount.Amount(prev_net, prev_currency),
                                 None,
                                 None,
                                 None,
                                 None,
                             )
                         )
+                        curr_net = D(row["net"])
+                        price = (
+                            amount.Amount(-1 * (prev_net / curr_net), prev_currency)
+                            if curr_net != 0
+                            else None
+                        )
                         txn.postings.append(
                             data.Posting(
                                 self.account_name,
-                                amount.Amount(D(row["net"]), row["currency"]),
+                                amount.Amount(curr_net, row["currency"]),
                                 None,
-                                amount.Amount(
-                                    -1 * (D(last_net) / D(row["net"])), last_currency
-                                ),
+                                price,
                                 None,
                                 None,
                             )
                         )
-                        last_net = None
-                        last_currency = None
-                        last_was_currency = False
+                        conversion_leg = None
                     else:
-                        last_net = row["net"]
-                        last_currency = row["currency"]
-                        last_was_currency = True
+                        conversion_leg = (D(row["net"]), row["currency"])
 
                 else:
                     txn.postings.append(
@@ -182,11 +198,10 @@ class PaypalImporter(Importer):
                         )
                     )
 
-                if row["reference_txn_id"] != last_txn_id:
+                if not is_linked:
                     entries.append(txn)
-                    last_txn_id = row["txn_id"]
-
-                last_currency = row["currency"]
+                    last_txn_id = (row.get("txn_id") or "").strip() or None
+                    last_date = row["date"]
 
                 raw_balance = (row.get("balance") or "").strip()
                 if raw_balance:

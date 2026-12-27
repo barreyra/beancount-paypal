@@ -1101,6 +1101,240 @@ class TestPaypalImporter(unittest.TestCase):
         self.assertEqual(len(no_fee.postings), 1)
         self.assertEqual(no_fee.postings[0].units.number, D("10.00"))
 
+    def test_extract_refund_and_withdrawal_not_merged_into_original_purchase(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "refund_linking.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "09/16/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Shop",
+                    "Type": "PreApproved Payment Bill User Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-50.00",
+                    "Fee": "0.00",
+                    "Net": "-50.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "ORIG1",
+                    "Balance": "-50.00",
+                },
+                {
+                    "Date": "09/16/2024",
+                    "Time": "10:00:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "Bank Deposit to PP Account ",
+                    "Status": "Pending",
+                    "Currency": "USD",
+                    "Gross": "50.00",
+                    "Fee": "0.00",
+                    "Net": "50.00",
+                    "Transaction ID": "DEP1",
+                    "Reference Txn ID": "ORIG1",
+                    "Balance": "0.00",
+                },
+                {
+                    "Date": "09/20/2024",
+                    "Time": "14:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Shop",
+                    "Type": "Payment Refund",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "50.00",
+                    "Fee": "0.00",
+                    "Net": "50.00",
+                    "From Email Address": "shop@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "REF1",
+                    "Reference Txn ID": "ORIG1",
+                    "Balance": "50.00",
+                },
+                {
+                    "Date": "09/20/2024",
+                    "Time": "14:00:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Withdrawal",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-50.00",
+                    "Fee": "0.00",
+                    "Net": "-50.00",
+                    "Transaction ID": "WD1",
+                    "Reference Txn ID": "ORIG1",
+                    "Balance": "0.00",
+                },
+            ],
+        )
+
+        entries = self._make_importer(language=lang.en_us()).extract(path)
+        self.assertEqual(len(entries), 4)
+        purchase, refund, withdrawal, bal = entries
+
+        self.assertEqual(purchase.date, datetime.date(2024, 9, 16))
+        self.assertEqual(len(purchase.postings), 3)
+
+        self.assertEqual(refund.date, datetime.date(2024, 9, 20))
+        self.assertEqual(refund.meta["uuid"], "REF1")
+        self.assertEqual(len(refund.postings), 1)
+        self.assertEqual(refund.postings[0].units.number, D("50.00"))
+
+        self.assertEqual(withdrawal.date, datetime.date(2024, 9, 20))
+        self.assertEqual(withdrawal.meta["uuid"], "WD1")
+        self.assertEqual(len(withdrawal.postings), 2)
+        self.assertEqual(withdrawal.postings[0].account, "Assets:Checking")
+        self.assertEqual(withdrawal.postings[0].units.number, D("50.00"))
+        self.assertEqual(withdrawal.postings[1].account, "Assets:PayPal")
+        self.assertEqual(withdrawal.postings[1].units.number, D("-50.00"))
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.date, datetime.date(2024, 9, 21))
+
+    def test_extract_same_day_refund_and_empty_ids_not_merged(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "same_day_and_empty_id.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "10/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Shop",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-20.00",
+                    "Fee": "0.00",
+                    "Net": "-20.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "P1",
+                    "Balance": "-20.00",
+                },
+                {
+                    "Date": "10/01/2024",
+                    "Time": "12:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Shop",
+                    "Type": "Payment Refund",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "20.00",
+                    "Fee": "0.00",
+                    "Net": "20.00",
+                    "From Email Address": "shop@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "R1",
+                    "Reference Txn ID": "P1",
+                    "Balance": "0.00",
+                },
+                {
+                    "Date": "10/02/2024",
+                    "Time": "09:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Shop A",
+                    "Type": "Website Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-5.00",
+                    "Fee": "0.00",
+                    "Net": "-5.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "",
+                    "Reference Txn ID": "",
+                    "Balance": "-5.00",
+                },
+                {
+                    "Date": "10/02/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Shop B",
+                    "Type": "Website Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-7.00",
+                    "Fee": "0.00",
+                    "Net": "-7.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "",
+                    "Reference Txn ID": "",
+                    "Balance": "-12.00",
+                },
+            ],
+        )
+
+        entries = self._make_importer(language=lang.en_us()).extract(path)
+        txns = [e for e in entries if isinstance(e, data.Transaction)]
+        self.assertEqual(len(txns), 4)
+        self.assertEqual(
+            [t.postings[0].units.number for t in txns],
+            [
+                D("-20.00"),
+                D("20.00"),
+                D("-5.00"),
+                D("-7.00"),
+            ],
+        )
+
+    def test_extract_standalone_currency_conversion(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "standalone_fx.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "11/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-100.00",
+                    "Fee": "0.00",
+                    "Net": "-100.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "FX1",
+                    "Reference Txn ID": "",
+                    "Balance": "0.00",
+                },
+                {
+                    "Date": "11/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Status": "Completed",
+                    "Currency": "EUR",
+                    "Gross": "90.00",
+                    "Fee": "0.00",
+                    "Net": "90.00",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "FX2",
+                    "Reference Txn ID": "",
+                    "Balance": "90.00",
+                },
+            ],
+        )
+
+        entries = self._make_importer(language=lang.en_us()).extract(path)
+        self.assertEqual(len(entries), 2)
+        txn, bal = entries
+        self.assertEqual(len(txn.postings), 2)
+        self.assertEqual(txn.postings[0].units.number, D("-100.00"))
+        self.assertEqual(txn.postings[0].units.currency, "USD")
+        self.assertEqual(txn.postings[1].units.number, D("90.00"))
+        self.assertEqual(txn.postings[1].units.currency, "EUR")
+        self.assertEqual(bal.amount.number, D("90.00"))
+        self.assertEqual(bal.amount.currency, "EUR")
+
 
 if __name__ == "__main__":
     unittest.main()
