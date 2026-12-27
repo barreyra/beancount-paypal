@@ -7,6 +7,8 @@ class base:
     )
     _memo_impacts = ("Memo", "Mémo")
     _ignored_types = ()
+    _from_checking = ""
+    _checking_transfers = ()
 
     def identify(self, fields):
         return all(
@@ -22,7 +24,10 @@ class base:
         return (row.get("txn_type") or "").strip() in self._ignored_types
 
     def txn_from_checking(self, data):
-        return data == self._from_checking
+        cleaned = (data or "").strip()
+        if cleaned and cleaned == self._from_checking.strip():
+            return True
+        return cleaned in self._checking_transfers
 
     def txn_currency_conversion(self, data):
         return data == self._currency_conversion
@@ -70,6 +75,13 @@ class en(base):
 
     _format = "%d/%m/%Y"
     _from_checking = "Bank Deposit to PP Account "
+    _checking_transfers = (
+        "Bank Deposit to PP Account",
+        "General Card Deposit",
+        "User Initiated Withdrawal",
+        "General Withdrawal",
+        "Auto-sweep",
+    )
     _currency_conversion = "General Currency Conversion"
     _ignored_types = (
         "General Authorization",

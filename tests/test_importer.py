@@ -906,6 +906,101 @@ class TestPaypalImporter(unittest.TestCase):
             [],
         )
 
+    def test_extract_withdrawals_and_card_deposits(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "transfers.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "05/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Online Shop",
+                    "Type": "Express Checkout Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-40.00",
+                    "Fee": "0.00",
+                    "Net": "-40.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TR01",
+                    "Balance": "-40.00",
+                },
+                {
+                    "Date": "05/01/2024",
+                    "Time": "10:00:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Card Deposit",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "40.00",
+                    "Fee": "0.00",
+                    "Net": "40.00",
+                    "Transaction ID": "TR02",
+                    "Reference Txn ID": "TR01",
+                    "Balance": "0.00",
+                },
+                {
+                    "Date": "05/10/2024",
+                    "Time": "12:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Bank Transfer",
+                    "Type": "User Initiated Withdrawal",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-75.00",
+                    "Fee": "0.00",
+                    "Net": "-75.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "TR03",
+                    "Balance": "25.00",
+                },
+                {
+                    "Date": "05/12/2024",
+                    "Time": "12:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Bank Transfer",
+                    "Type": "General Withdrawal",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-25.00",
+                    "Fee": "0.00",
+                    "Net": "-25.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "TR04",
+                    "Balance": "0.00",
+                },
+            ],
+        )
+
+        entries = self._make_importer(language=lang.en_us()).extract(path)
+        self.assertEqual(len(entries), 4)
+        purchase, withdrawal1, withdrawal2, bal = entries
+
+        self.assertEqual(len(purchase.postings), 3)
+        self.assertEqual(purchase.postings[1].account, "Assets:Checking")
+        self.assertEqual(purchase.postings[1].units.number, D("-40.00"))
+        self.assertEqual(purchase.postings[2].account, "Assets:PayPal")
+        self.assertEqual(purchase.postings[2].units.number, D("40.00"))
+
+        self.assertEqual(len(withdrawal1.postings), 2)
+        self.assertEqual(withdrawal1.postings[0].account, "Assets:Checking")
+        self.assertEqual(withdrawal1.postings[0].units.number, D("75.00"))
+        self.assertEqual(withdrawal1.postings[1].account, "Assets:PayPal")
+        self.assertEqual(withdrawal1.postings[1].units.number, D("-75.00"))
+
+        self.assertEqual(len(withdrawal2.postings), 2)
+        self.assertEqual(withdrawal2.postings[0].account, "Assets:Checking")
+        self.assertEqual(withdrawal2.postings[0].units.number, D("25.00"))
+        self.assertEqual(withdrawal2.postings[1].account, "Assets:PayPal")
+        self.assertEqual(withdrawal2.postings[1].units.number, D("-25.00"))
+
+        self.assertIsInstance(bal, data.Balance)
+        self.assertEqual(bal.amount.number, D("0.00"))
+
 
 if __name__ == "__main__":
     unittest.main()
