@@ -27,6 +27,7 @@ class PaypalImporter(Importer):
         commission_account,
         language=None,
         metadata_map=None,
+        default_expense_account=None,
     ):
         if language is None:
             language = lang.en()
@@ -40,6 +41,7 @@ class PaypalImporter(Importer):
         self.commission_account = commission_account
         self.language = language
         self.metadata_map = metadata_map
+        self.default_expense_account = default_expense_account
 
     def account(self, filepath):
         return self.account_name
@@ -197,6 +199,24 @@ class PaypalImporter(Importer):
                             None,
                         )
                     )
+
+                if (
+                    self.default_expense_account
+                    and not is_checking
+                    and not is_conversion
+                ):
+                    gross = D(row["gross"])
+                    if gross != 0:
+                        txn.postings.append(
+                            data.Posting(
+                                self.default_expense_account,
+                                amount.Amount(-1 * gross, row["currency"]),
+                                None,
+                                None,
+                                None,
+                                None,
+                            )
+                        )
 
                 if not is_linked:
                     entries.append(txn)

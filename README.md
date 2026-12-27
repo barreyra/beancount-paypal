@@ -78,7 +78,9 @@ You can choose the locale matching your PayPal CSV export via the `language` key
 - `lang.fr()`: French headers, `DD/MM/YYYY` dates, comma decimal separator
 
 If you enable additional report fields you can map them into transaction metadata using the
-`metadata_map` keyword argument:
+`metadata_map` keyword argument. You can also pass `default_expense_account` if you want
+non-transfer transactions to include a balancing counterparty posting automatically (leave it
+as `None` when using `smart_importer` or categorizing manually):
 
 ```python
 from beancount_paypal import PaypalImporter, lang

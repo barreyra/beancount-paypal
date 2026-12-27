@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from beancount import loader
 from beancount.core import data
 from beancount.core.number import D
+from beancount.parser import printer
 
 from beancount_paypal import PaypalImporter, lang
 
@@ -1334,6 +1336,138 @@ class TestPaypalImporter(unittest.TestCase):
         self.assertEqual(txn.postings[1].units.currency, "EUR")
         self.assertEqual(bal.amount.number, D("90.00"))
         self.assertEqual(bal.amount.currency, "EUR")
+
+    def test_extract_with_default_expense_account(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "balanced.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "07/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Buyer",
+                    "Type": "General Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "100.00",
+                    "Fee": "-3.20",
+                    "Net": "96.80",
+                    "From Email Address": "buyer@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "BAL1",
+                    "Balance": "96.80",
+                },
+                {
+                    "Date": "07/02/2024",
+                    "Time": "11:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Foreign Shop",
+                    "Type": "Website Payment",
+                    "Status": "Completed",
+                    "Currency": "EUR",
+                    "Gross": "-10.00",
+                    "Fee": "0.00",
+                    "Net": "-10.00",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.eu",
+                    "Transaction ID": "BAL2",
+                    "Balance": "-10.00",
+                },
+                {
+                    "Date": "07/02/2024",
+                    "Time": "11:00:01",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "Bank Deposit to PP Account ",
+                    "Status": "Pending",
+                    "Currency": "USD",
+                    "Gross": "11.00",
+                    "Fee": "0.00",
+                    "Net": "11.00",
+                    "Transaction ID": "BAL3",
+                    "Reference Txn ID": "BAL2",
+                    "Balance": "107.80",
+                },
+                {
+                    "Date": "07/02/2024",
+                    "Time": "11:00:02",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-11.00",
+                    "Fee": "0.00",
+                    "Net": "-11.00",
+                    "Transaction ID": "BAL4",
+                    "Reference Txn ID": "BAL2",
+                    "Balance": "96.80",
+                },
+                {
+                    "Date": "07/02/2024",
+                    "Time": "11:00:03",
+                    "TimeZone": "PDT",
+                    "Name": "",
+                    "Type": "General Currency Conversion",
+                    "Status": "Completed",
+                    "Currency": "EUR",
+                    "Gross": "10.00",
+                    "Fee": "0.00",
+                    "Net": "10.00",
+                    "Transaction ID": "BAL5",
+                    "Reference Txn ID": "BAL2",
+                    "Balance": "0.00",
+                },
+                {
+                    "Date": "07/05/2024",
+                    "Time": "12:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Bank Transfer",
+                    "Type": "User Initiated Withdrawal",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-96.80",
+                    "Fee": "0.00",
+                    "Net": "-96.80",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "BAL6",
+                    "Balance": "0.00",
+                },
+            ],
+        )
+
+        importer = self._make_importer(
+            language=lang.en_us(),
+            default_expense_account="Expenses:Uncategorized",
+        )
+        entries = importer.extract(path)
+        self.assertEqual(len(entries), 4)
+
+        received, fx_purchase, withdrawal, bal = entries
+        self.assertEqual(len(received.postings), 3)
+        self.assertEqual(received.postings[2].account, "Expenses:Uncategorized")
+        self.assertEqual(received.postings[2].units.number, D("-100.00"))
+
+        self.assertEqual(len(fx_purchase.postings), 6)
+        self.assertEqual(fx_purchase.postings[1].account, "Expenses:Uncategorized")
+        self.assertEqual(fx_purchase.postings[1].units.number, D("10.00"))
+        self.assertEqual(fx_purchase.postings[1].units.currency, "EUR")
+
+        # Pure checking transfer must not get a spurious default_expense_account posting
+        self.assertEqual(len(withdrawal.postings), 2)
+        self.assertIsInstance(bal, data.Balance)
+
+        ledger_text = (
+            "2024-01-01 open Assets:PayPal\n"
+            "2024-01-01 open Assets:Checking\n"
+            "2024-01-01 open Expenses:Fees:PayPal\n"
+            "2024-01-01 open Expenses:Uncategorized\n"
+            + "\n".join(printer.format_entry(e) for e in entries)
+        )
+        _, errors, _ = loader.load_string(ledger_text)
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
