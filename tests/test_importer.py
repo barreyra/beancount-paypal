@@ -175,6 +175,89 @@ class TestPaypalImporter(unittest.TestCase):
         )
         self.assertFalse(self._make_importer().identify(path))
 
+    def test_identify_rejects_non_csv_and_unreadable_files(self):
+        importer = self._make_importer()
+
+        pdf_path = Path(self.tmpdir.name) / "statement.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n\xff\xfe\x00\x01binary")
+        self.assertFalse(importer.identify(str(pdf_path)))
+
+        ofx_path = Path(self.tmpdir.name) / "statement.ofx"
+        ofx_path.write_text("OFXHEADER:100\nDATA:OFXSGML\n", encoding="utf-8")
+        self.assertFalse(importer.identify(str(ofx_path)))
+
+        bad_utf8_csv = Path(self.tmpdir.name) / "latin1.csv"
+        bad_utf8_csv.write_bytes(b"Date,Name\n15/03/2024,\xff\xfe\n")
+        self.assertFalse(importer.identify(str(bad_utf8_csv)))
+
+        nul_csv = Path(self.tmpdir.name) / "corrupt.csv"
+        nul_csv.write_bytes(b"Date,Name\n15/03/2024,foo\x00bar\n")
+        self.assertFalse(importer.identify(str(nul_csv)))
+
+        missing_csv = Path(self.tmpdir.name) / "does_not_exist.csv"
+        self.assertFalse(importer.identify(str(missing_csv)))
+
+    def test_identify_empty_and_header_only_csv(self):
+        importer = self._make_importer()
+
+        empty_csv = Path(self.tmpdir.name) / "empty.csv"
+        empty_csv.write_text("", encoding="utf-8")
+        self.assertFalse(importer.identify(str(empty_csv)))
+
+        header_only = self._write_en_csv([], filename="header_only.csv")
+        self.assertFalse(importer.identify(header_only))
+
+    def test_identify_single_row_csv(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-4,50",
+                    "Net": "-4,50",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN001",
+                    "Balance": "95,50",
+                },
+            ],
+            filename="SINGLE.CSV",
+        )
+
+        self.assertTrue(self._make_importer().identify(path))
+        self.assertFalse(
+            self._make_importer(email_address="other@example.com").identify(path)
+        )
+
+    def test_identify_email_on_later_row_and_case_insensitive(self):
+        path = self._write_en_csv(
+            [
+                {
+                    "Date": "15/03/2024",
+                    "Name": "",
+                    "Type": "Bank Deposit to PP Account ",
+                    "Gross": "50,00",
+                    "Net": "50,00",
+                    "Transaction ID": "TXN001",
+                    "Balance": "50,00",
+                },
+                {
+                    "Date": "16/03/2024",
+                    "Name": "Coffee Shop",
+                    "Type": "Express Checkout Payment",
+                    "Gross": "-4,50",
+                    "Net": "-4,50",
+                    "From Email Address": "Alice@Example.COM",
+                    "To Email Address": "shop@example.com",
+                    "Transaction ID": "TXN002",
+                    "Balance": "45,50",
+                },
+            ]
+        )
+
+        self.assertTrue(self._make_importer().identify(path))
+
     def test_extract_en_payments_narration_and_balance(self):
         path = self._write_en_csv(
             [

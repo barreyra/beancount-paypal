@@ -45,21 +45,25 @@ class PaypalImporter(Importer):
         return self.account_name
 
     def identify(self, filepath):
-        with csv_open(filepath) as rows:
-            try:
-                row = next(rows)
-                if not self.language.identify(list(next(rows).keys())):
+        if not str(filepath).lower().endswith(".csv"):
+            return False
+
+        try:
+            with csv_open(filepath) as rows:
+                if not rows.fieldnames or not self.language.identify(rows.fieldnames):
                     return False
 
-                row = self.language.normalize_keys(row)
-                if not (
-                    row["from"] == self.email_address or row["to"] == self.email_address
-                ):
-                    return False
+                email = self.email_address.lower()
+                for row in rows:
+                    normalized = self.language.normalize_keys(row)
+                    sender = (normalized.get("from") or "").lower()
+                    recipient = (normalized.get("to") or "").lower()
+                    if email in (sender, recipient):
+                        return True
+        except (OSError, UnicodeDecodeError, csv.Error):
+            return False
 
-                return True
-            except StopIteration:
-                return False
+        return False
 
     def extract(self, filepath, existing=None):
         entries = []
