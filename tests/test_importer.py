@@ -1001,6 +1001,106 @@ class TestPaypalImporter(unittest.TestCase):
         self.assertIsInstance(bal, data.Balance)
         self.assertEqual(bal.amount.number, D("0.00"))
 
+    def test_extract_negative_and_refunded_fees(self):
+        path = _write_csv(
+            self.tmpdir.name,
+            "fees.csv",
+            EN_HEADERS,
+            [
+                {
+                    "Date": "06/01/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Buyer",
+                    "Type": "General Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "100.00",
+                    "Fee": "-3.20",
+                    "Net": "96.80",
+                    "From Email Address": "buyer@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "FEE01",
+                    "Balance": "96.80",
+                },
+                {
+                    "Date": "06/02/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Buyer",
+                    "Type": "Payment Refund",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-100.00",
+                    "Fee": "2.90",
+                    "Net": "-97.10",
+                    "From Email Address": "alice@example.com",
+                    "To Email Address": "buyer@example.com",
+                    "Transaction ID": "FEE02",
+                    "Balance": "-0.30",
+                },
+                {
+                    "Date": "06/03/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Instant Bank Transfer",
+                    "Type": "User Initiated Withdrawal",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "-98.25",
+                    "Fee": "-1.75",
+                    "Net": "-100.00",
+                    "From Email Address": "alice@example.com",
+                    "Transaction ID": "FEE03",
+                    "Balance": "-100.30",
+                },
+                {
+                    "Date": "06/04/2024",
+                    "Time": "10:00:00",
+                    "TimeZone": "PDT",
+                    "Name": "Friend",
+                    "Type": "General Payment",
+                    "Status": "Completed",
+                    "Currency": "USD",
+                    "Gross": "10.00",
+                    "Fee": "",
+                    "Net": "10.00",
+                    "From Email Address": "friend@example.com",
+                    "To Email Address": "alice@example.com",
+                    "Transaction ID": "FEE04",
+                    "Balance": "-90.30",
+                },
+            ],
+        )
+
+        entries = self._make_importer(language=lang.en_us()).extract(path)
+        self.assertEqual(len(entries), 5)
+        received, refund, withdrawal, no_fee, _bal = entries
+
+        self.assertEqual(len(received.postings), 2)
+        self.assertEqual(received.postings[0].account, "Assets:PayPal")
+        self.assertEqual(received.postings[0].units.number, D("96.80"))
+        self.assertEqual(received.postings[1].account, "Expenses:Fees:PayPal")
+        self.assertEqual(received.postings[1].units.number, D("3.20"))
+
+        self.assertEqual(len(refund.postings), 2)
+        self.assertEqual(refund.postings[0].account, "Assets:PayPal")
+        self.assertEqual(refund.postings[0].units.number, D("-97.10"))
+        self.assertEqual(refund.postings[1].account, "Expenses:Fees:PayPal")
+        self.assertEqual(refund.postings[1].units.number, D("-2.90"))
+
+        self.assertEqual(len(withdrawal.postings), 3)
+        self.assertEqual(withdrawal.postings[0].account, "Assets:Checking")
+        self.assertEqual(withdrawal.postings[0].units.number, D("98.25"))
+        self.assertEqual(withdrawal.postings[1].account, "Assets:PayPal")
+        self.assertEqual(withdrawal.postings[1].units.number, D("-100.00"))
+        self.assertEqual(withdrawal.postings[2].account, "Expenses:Fees:PayPal")
+        self.assertEqual(withdrawal.postings[2].units.number, D("1.75"))
+        self.assertEqual(sum(p.units.number for p in withdrawal.postings), D("0"))
+
+        self.assertEqual(len(no_fee.postings), 1)
+        self.assertEqual(no_fee.postings[0].units.number, D("10.00"))
+
 
 if __name__ == "__main__":
     unittest.main()

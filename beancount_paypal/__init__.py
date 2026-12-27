@@ -161,7 +161,7 @@ class PaypalImporter(Importer):
                     txn.postings.append(
                         data.Posting(
                             self.account_name,
-                            amount.Amount(D(row["gross"]), row["currency"]),
+                            amount.Amount(D(row["net"]), row["currency"]),
                             None,
                             None,
                             None,
@@ -169,11 +169,12 @@ class PaypalImporter(Importer):
                         )
                     )
 
-                if D(row["fee"]) > 0:
+                fee = D(row["fee"].strip() or "0")
+                if fee != 0:
                     txn.postings.append(
                         data.Posting(
                             self.commission_account,
-                            amount.Amount(D(row["fee"]), row["currency"]),
+                            amount.Amount(-1 * fee, row["currency"]),
                             None,
                             None,
                             None,
